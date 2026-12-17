@@ -14,7 +14,7 @@
 1. HTTP Header `x-imdaesomun-api-key: <SERVER_SECRET>` 가 올바른 값일 것
 2. HTTP Header `x-firebase-appcheck: <App Check Token>` 이 유효할 것
 
-API Key 헤더가 존재하나 값이 틀리면 401 반환. 둘 다 없거나 App Check 검증 실패 시 403 반환.
+인증 헤더가 없거나 API Key가 틀리면 401을 반환합니다. 제공된 App Check 토큰 검증에 실패하면 403을 반환합니다.
 
 권장: 웹은 Firebase App Check 사용. 앱, 서버 사이드 관리 작업(크론, 배치)은 API Key 사용.
 
@@ -115,6 +115,8 @@ Response 200 예:
 
 에러: 500 `{ "error": "Failed to scrape notices." }`
 
+한 기관 이상 저장에 성공하면 Next.js 홈 캐시를 갱신합니다. 일부 기관이 실패하면 200 응답의 `failedCorporations`에 해당 기관 코드를 포함합니다. 전부 실패하면 500을 반환합니다. 캐시 갱신 실패는 로그로 남기고 수집 결과를 반환합니다.
+
 권장 사용: Cloud Scheduler + API Key
 
 ### 2. GET /getShNotices (동일 패턴: `/getGhNotices`, `/getBmcNotices`, `/getIhNotices`)
@@ -207,6 +209,8 @@ Response 200:
 ```
 
 ### 6. POST /sendFcmToAll
+
+공통 인증에 더해 `Authorization: Bearer <Firebase ID token>`이 필요합니다. 서버는 토큰의 취소 여부와 `admin === true` 클레임을 검증합니다.
 
 허용(`allowed == true`) 모든 토큰 대상 멀티캐스트 배치 전송 (500개 단위). 영구 오류 토큰은 삭제.
 
@@ -345,8 +349,8 @@ Response 200 예:
 | ---- | --------------------------------- | -------------------------------------------- |
 | 200  | OK                                | 성공                                         |
 | 400  | Missing parameter                 | 필수 쿼리/바디 누락                          |
-| 401  | Unauthorized                      | 잘못된 API Key (틀린 값)                     |
-| 403  | Missing / Invalid App Check token | 인증 헤더 미제공 또는 App Check 검증 실패    |
+| 401  | Unauthorized                      | 인증 헤더 누락 또는 잘못된 API Key                     |
+| 403  | Forbidden | App Check 검증 실패 또는 관리자 권한 부족    |
 | 404  | Not Found                         | 자원 없음 (공고 미존재 / 잘못된 메소드 접근) |
 | 500  | Internal Error                    | 서버 내부 오류                               |
 

@@ -90,7 +90,7 @@ imdaesomun-monorepo
 
 ### 사전 요구사항
 
-- Node.js >= 20 (.nvmrc 참고)
+- 웹은 루트 `.nvmrc`를 사용하고 Firebase Functions는 Node.js 22를 사용합니다.
 - pnpm
 
 ### 설치
@@ -123,3 +123,17 @@ pnpm build-vue  # Vue
 ## 📬 문의
 
 이슈/개선 제안은 PR 또는 Issues로 남겨주세요.
+
+## Firebase Functions 검증
+
+저장소 루트에서 실행합니다. 배포 전에도 린트와 단위 테스트가 실행됩니다.
+
+```sh
+nvm use 22
+pnpm --filter functions install --frozen-lockfile
+pnpm --filter functions lint
+pnpm --filter functions test
+pnpm --filter functions check:bmc
+```
+
+마지막 명령은 부산도시공사 임대공고 목록과 공고 800752의 첨부 뷰어를 조회합니다. Firestore 저장과 알림 발송은 수행하지 않습니다. 로컬 Firestore 에뮬레이터가 실행 중이면 `FIRESTORE_EMULATOR_HOST=127.0.0.1:8001 pnpm --filter functions check:firestore`로 임시 데모 프로젝트에서 동시 저장과 푸시 동의를 확인할 수 있습니다.
