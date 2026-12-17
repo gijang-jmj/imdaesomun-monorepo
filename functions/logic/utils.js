@@ -1,80 +1,87 @@
 const { getAppCheck } = require('firebase-admin/app-check');
+const { getAuth } = require('firebase-admin/auth');
+const { logger } = require('firebase-functions');
+const { onRequest } = require('firebase-functions/v2/https');
+const cors = require('cors')({
+  origin: ['https://imdaesomun.web.app', 'https://imdaesomun.vercel.app'],
+  methods: ['GET', 'POST'],
+  credentials: true,
+});
 
-/**
- * 공통 유틸리티 함수들
- */
-
-/**
- * 요청 검증 유틸리티 (API Key 또는 App Check 둘 중 하나 통과 시 허용)
- * @param {Object} req - Express request 객체
- * @param {Object} res - Express response 객체
- * @return {Promise<boolean>} 검증 성공 여부
- */
-async function validateApiKey(req, res) {
-  const apiKey = req.headers['x-imdaesomun-api-key'];
-  const SECRET_KEY = process.env.IMDAESOMUN_API_KEY;
-
-  // API Key가 있는데 SECRET_KEY와 일치하지 않는 경우
-  if (apiKey && apiKey !== SECRET_KEY) {
-    res.status(401).send({ error: 'Unauthorized' });
-    return false;
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
   }
+}
 
-  // API Key 검증
-  if (apiKey && apiKey === SECRET_KEY) {
-    return true;
-  }
+function requireValue(condition) {
+  if (!condition) throw new HttpError(400, 'Missing parameter.');
+}
 
-  // Firebase App Check 검증
-  const appCheckToken = req.headers['x-firebase-appcheck'];
+function documentId(value) {
+  requireValue(
+    typeof value === 'string' &&
+      value.trim() &&
+      !value.includes('/') &&
+      !['.', '..'].includes(value) &&
+      !/^__.*__$/.test(value) &&
+      Buffer.byteLength(value) <= 1500
+  );
+  return value;
+}
 
-  if (!appCheckToken) {
-    res
-      .status(403)
-      .send({ error: 'Missing App Check token or invalid API Key' });
-    return false;
-  }
-
+async function authenticate(headers) {
+  const key = headers['x-imdaesomun-api-key'];
+  const token = headers['x-firebase-appcheck'];
+  if (key && key === process.env.IMDAESOMUN_API_KEY) return;
+  // Legacy mobile clients bootstrap Remote Config only after a 401.
+  if (key || !token) throw new HttpError(401, 'Unauthorized');
   try {
-    await getAppCheck().verifyToken(appCheckToken);
-    return true;
-  } catch (err) {
-    console.error('App Check verification failed:', err);
-    res.status(403).send({ error: 'Invalid App Check token' });
-    return false;
+    await getAppCheck().verifyToken(token);
+  } catch {
+    throw new HttpError(403, 'Invalid App Check token');
   }
 }
 
-/**
- * POST 메소드 검증
- * @param {Object} req - Express request 객체
- * @param {Object} res - Express response 객체
- * @return {boolean} 검증 성공 여부
- */
-function validatePostMethod(req, res) {
-  if (req.method !== 'POST') {
-    res.status(404).send({ error: 'Not Found' });
-    return false;
+async function requireAdmin(headers) {
+  const match = /^Bearer (\S+)$/i.exec(headers.authorization || '');
+  if (match) {
+    try {
+      const claims = await getAuth().verifyIdToken(match[1], true);
+      if (claims.admin === true) return;
+    } catch {
+      // Do not return provider errors or credentials to the client.
+    }
   }
-  return true;
+  throw new HttpError(403, 'Administrator access required.');
 }
 
-/**
- * GET 메소드 검증
- * @param {Object} req - Express request 객체
- * @param {Object} res - Express response 객체
- * @return {boolean} 검증 성공 여부
- */
-function validateGetMethod(req, res) {
-  if (req.method !== 'GET') {
-    res.status(404).send({ error: 'Not Found' });
-    return false;
-  }
-  return true;
+function endpoint(
+  method,
+  failure,
+  handler,
+  { admin = false, ...options } = {}
+) {
+  return onRequest(
+    { region: 'asia-northeast1', secrets: ['IMDAESOMUN_API_KEY'], ...options },
+    (req, res) =>
+      cors(req, res, async () => {
+        try {
+          if (req.method !== method) throw new HttpError(404, 'Not Found');
+          await authenticate(req.headers);
+          if (admin) await requireAdmin(req.headers);
+          const input = method === 'GET' ? req.query : req.body;
+          const output = await handler(input || {});
+          res.status(200).send(output);
+        } catch (error) {
+          if (error instanceof HttpError)
+            return res.status(error.status).send({ error: error.message });
+          logger.error(failure, { code: error.code, type: error.name });
+          return res.status(500).send({ error: failure });
+        }
+      })
+  );
 }
 
-module.exports = {
-  validateApiKey,
-  validatePostMethod,
-  validateGetMethod,
-};
+module.exports = { endpoint, HttpError, requireValue, documentId };

@@ -1,150 +1,93 @@
-const { getFirestore, FieldValue } = require('firebase-admin/firestore');
+const {
+  getFirestore,
+  FieldValue,
+  FieldPath,
+} = require('firebase-admin/firestore');
 const { getMessaging } = require('firebase-admin/messaging');
 
-/**
- * FCM 토큰 등록/갱신 로직
- * @param {Object} params - 토큰 등록 파라미터
- * @param {string} params.token - FCM 토큰
- * @param {string} params.userId - 사용자 ID (옵션)
- * @param {string} params.device - 디바이스 정보 (옵션)
- */
-async function registerFcmTokenLogic({ token, userId, device, allowed }) {
+const batchSize = 500;
+const invalidTokens = new Set([
+  'messaging/invalid-registration-token',
+  'messaging/registration-token-not-registered',
+]);
+
+// Registration may carry a local default of false. Only an explicit
+// setPushAllowed request can revoke an existing opt-in.
+async function writeToken({ token, userId, device, allowed }, registration) {
   const db = getFirestore();
-  const tokenRef = db.collection('fcm').doc(token);
-  const docSnap = await tokenRef.get();
-
-  const dataToSet = {
-    token,
-    userId: userId || null,
-    device: device || null,
-    createdAt: FieldValue.serverTimestamp(),
-    ...(!docSnap.exists && {
-      allowed: false,
-    }),
-  };
-
-  // 허용 여부가 true이면 설정(shared preference)
-  if (allowed === true) {
-    dataToSet.allowed = allowed;
-  }
-
-  await tokenRef.set(dataToSet, { merge: true });
+  const ref = db.collection('fcm').doc(token);
+  await db.runTransaction(async (tx) => {
+    const existing = await tx.get(ref);
+    const fields = {};
+    if (registration || !existing.exists) {
+      Object.assign(fields, {
+        token,
+        userId: userId || null,
+        device: device || null,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+    if (!registration || !existing.exists || allowed === true) {
+      fields.allowed = allowed === true;
+    }
+    tx.set(ref, fields, { merge: true });
+  });
 }
 
-/**
- * FCM 푸시 알림 허용 여부 조회
- * @param {string} token - FCM 토큰
- * @return {Object} 허용 여부 객체
- */
 async function getPushAllowedLogic(token) {
-  const db = getFirestore();
-  const doc = await db.collection('fcm').doc(token).get();
-  let allowed = false;
-
-  if (doc.exists) {
-    const data = doc.data();
-    allowed = data.allowed === true;
-  }
-
-  return { allowed };
+  const doc = await getFirestore().collection('fcm').doc(token).get();
+  return { allowed: doc.exists && doc.data().allowed === true };
 }
 
-/**
- * FCM 푸시 알림 허용 여부 설정
- * @param {Object} params - 설정 파라미터
- * @param {string} params.token - FCM 토큰
- * @param {boolean} params.allowed - 허용 여부
- * @param {string} params.userId - 사용자 ID (옵션)
- * @param {string} params.device - 디바이스 정보 (옵션)
- */
-async function setPushAllowedLogic({ token, allowed, userId, device }) {
-  const db = getFirestore();
-  const tokenRef = db.collection('fcm').doc(token);
-  const docSnap = await tokenRef.get();
-
-  if (!docSnap.exists) {
-    await registerFcmTokenLogic({ token, userId, device });
-  }
-
-  await tokenRef.set({ allowed }, { merge: true });
-}
-
-/**
- * FCM 전체 메시지 전송 (배치 처리)
- * @param {Object} params - 메시지 파라미터
- * @param {string} params.title - 메시지 제목
- * @param {string} params.body - 메시지 내용
- * @param {Object} params.data - 추가 데이터 (옵션)
- * @return {Object} 전송 결과
- */
 async function sendFcmToAllLogic({ title, body, data }) {
   const db = getFirestore();
-  const snapshot = await db
+  const messaging = getMessaging();
+  const recipients = db
     .collection('fcm')
     .where('allowed', '==', true)
-    .get();
-
-  const tokens = snapshot.docs.map((doc) => doc.id);
-  const messaging = getMessaging();
-  const BATCH_SIZE = 500;
-  const messageBatches = [];
-
-  for (let i = 0; i < tokens.length; i += BATCH_SIZE) {
-    messageBatches.push(tokens.slice(i, i + BATCH_SIZE));
-  }
-
-  let numSent = 0;
-  const tokensToDelete = [];
-
-  await Promise.all(
-    messageBatches.map(async (batch) => {
-      const message = {
-        tokens: batch,
-        notification: {
-          title,
-          body,
-        },
-        data,
-      };
-      const response = await messaging.sendEachForMulticast(message);
-      numSent += response.successCount;
-
-      // 실패한 토큰들 수집
-      response.responses.forEach((resp, idx) => {
-        if (!resp.success) {
-          const errorCode = resp.error && resp.error.code;
-          // 영구적인 오류인 경우 토큰 삭제 대상에 추가
-          if (
-            errorCode === 'messaging/invalid-registration-token' ||
-            errorCode === 'messaging/registration-token-not-registered'
-          ) {
-            tokensToDelete.push(batch[idx]);
-          }
-        }
-      });
-    })
-  );
-
-  // 실패한 토큰들 일괄 삭제
-  if (tokensToDelete.length > 0) {
-    const dbBatch = db.batch();
-    tokensToDelete.forEach((token) => {
-      dbBatch.delete(db.collection('fcm').doc(token));
-    });
-    await dbBatch.commit();
-  }
-
-  return {
+    .orderBy(FieldPath.documentId())
+    .select()
+    .limit(batchSize);
+  const result = {
     message: 'FCM sent to all tokens.',
-    successCount: numSent,
-    failureCount: tokens.length - numSent,
-    deletedTokens: tokensToDelete.length,
+    successCount: 0,
+    failureCount: 0,
+    deletedTokens: 0,
   };
+
+  // Page by document ID so cleanup cannot shift the next page's offset.
+  let query = recipients;
+  while (true) {
+    const { docs } = await query.get();
+    if (!docs.length) break;
+
+    const response = await messaging.sendEachForMulticast({
+      tokens: docs.map((doc) => doc.id),
+      notification: { title, body },
+      data,
+    });
+    result.successCount += response.successCount;
+    result.failureCount += docs.length - response.successCount;
+
+    const expired = docs.filter((_, index) => {
+      const { success, error } = response.responses[index];
+      return !success && error && invalidTokens.has(error.code);
+    });
+    if (expired.length) {
+      const batch = db.batch();
+      expired.forEach((doc) => batch.delete(doc.ref));
+      await batch.commit();
+      result.deletedTokens += expired.length;
+    }
+    if (docs.length < batchSize) break;
+    query = recipients.startAfter(docs[docs.length - 1].id);
+  }
+  return result;
 }
 
 module.exports = {
-  registerFcmTokenLogic,
+  registerFcmTokenLogic: (params) => writeToken(params, true),
   getPushAllowedLogic,
-  setPushAllowedLogic,
+  setPushAllowedLogic: (params) => writeToken(params, false),
   sendFcmToAllLogic,
 };
