@@ -19,7 +19,7 @@
 ### 1.2 목표
 
 1. 4개 공사 공고를 통합 리스트로 2초 이내 초기 로드
-2. 신규 공고 발생 후 10분 이내 사용자 푸시 전달 (App / Web-푸시 범위 확장 여부 TODO)
+2. SH·GH 신규 공고는 10분 이내 앱 푸시 전달을 목표로 한다.
 3. 저장(즐겨찾기) 기능: 사용자는 원클릭으로 저장/취소, 저장 목록 필터·무한스크롤 제공
 
 ### 1.3 대상 사용자
@@ -49,13 +49,13 @@
 | 기능                | 상세                                          |
 | ------------------- | --------------------------------------------- |
 | 공고 통합 조회      | 기관별 최신 공고 목록 API 호출 및 병합 표시   |
-| 무한 스크롤         | 추가 데이터 offset/limit 기반 로드            |
+| 무한 스크롤         | 저장 목록에서 offset/limit 기반 추가 조회            |
 | 공고 상세           | ID 기반 조회, 본문/첨부파일 링크 제공         |
 | 사용자 인증         | Google OAuth(Firebase Auth)                   |
 | 공고 저장           | userId + noticeId 저장/삭제 (중복 방지)       |
 | 저장 목록 조회      | 필터(corporation), 페이징(hasMore/nextOffset) |
 | 푸시 토큰 등록      | FCM 토큰 등록/허용 여부 설정                  |
-| (앱) 신규 공고 알림 | 크롤링 후 신규 항목 감지 → FCM Broadcast      |
+| (앱) 신규 공고 알림 | SH·GH 신규 공고를 수신 동의 기기에 발송      |
 | 에러/로딩 UI        | 네트워크/빈 상태 핸들링                       |
 | (웹) SEO            | 메타태그/OG 이미지, 검색엔진 인덱싱           |
 
@@ -66,11 +66,11 @@
 | 성능          | 초기 리스트 10건 P75 < 2s, 추가 페이지 로드 < 1.5s                       |
 | 가용성        | 크롤링/알림 기능 일 별 성공률 > 99% (모니터링 체계 TODO)                 |
 | 확장성        | 기관 추가 시 코드 수정 최소 (새 컬렉션/크롤러 모듈 추가)                 |
-| 보안          | 인증 없는 민감 조작 차단, App Check 검증 필수, CORS 제한                 |
+| 보안          | 인증 없는 민감 조작 차단, 호출 환경별 API 키 또는 App Check 검증, CORS 제한                 |
 | 안정성        | API 오류 시 재시도(클라이언트 1회), 사용자 공고 저장 실패 시 재시도 안내 |
 | 유지보수성    | 공통 로직(shared 패키지) 재사용, 크롤러 독립 모듈화                      |
 | 로그/모니터링 | Function Log + (향후) Cloud Monitoring 알람 설정 TODO                    |
-| 개인정보      | 이메일/UID 외 민감정보 저장 없음 → 정책 명시 필요 TODO                   |
+| 개인정보      | UID, 저장 이력, FCM 토큰과 기기 정보 관리                   |
 
 ## 3. UI/UX 요구사항
 
@@ -103,7 +103,7 @@
 | 웹(Next) | Next.js, React, React Query, Zustand, Tailwind, Firebase Web SDK | Vercel (SSR)                           |
 | 웹(Vue)  | Vue 3, Vite, Pinia, vue-router, Tailwind, Axios                  | Firebase Hosting (CSR)                 |
 | 모바일   | Flutter, Riverpod, dio, go_router                                | Google Play Console, App Store Connect |
-| 백엔드   | Firebase Functions v2, Firestore, Admin SDK                      | Firebase Deploy                        |
+| 백엔드   | Node.js 22, Firebase Functions v2, Firestore, Admin SDK                      | Firebase Deploy                        |
 | 크롤링   | Cloud Scheduler + Functions 파서                                 | -                                      |
 | 인증     | Firebase Auth (Google)                                           | -                                      |
 | 푸시     | FCM (Broadcast, 토큰 관리)                                       | -                                      |
@@ -115,9 +115,9 @@
 | 엔티티      | 주요 필드                                           | 비고                                  |
 | ----------- | --------------------------------------------------- | ------------------------------------- |
 | Notice      | id, title, department, regDate, hits, corporation   | id prefix: sh/gh/bmc/ih + 원본 식별자 |
-| SavedNotice | userId, noticeId, savedAt                           | 중복 방지 unique(userId, noticeId)    |
-| FcmToken    | token, userId(optional), allowed, device, updatedAt | 허용여부 필드                         |
-| ScrapeMeta  | corporation, lastSuccessTs                          | 상태 모니터링                         |
+| SavedNotice | userId, noticeId, corporation, createdAt                           | save 문서 ID는 `${userId}_${noticeId}`    |
+| FcmToken    | token, userId(optional), allowed, device, createdAt | 허용여부 필드                         |
+| ScrapeMeta  | timestamp, message                          | 기관별 log 문서에 성공 시각 기록                         |
 
 ### 4.3 API (요약)
 
@@ -128,14 +128,14 @@
 | 알림   | /registerFcmToken /sendFcmToAll   | 토큰/브로드캐스트 |
 | 시스템 | /scrapeNotices /getLatestScrapeTs | 크롤링/상태       |
 
-> 상세는 API 명세서 참고 (TODO: 링크)
+[API 명세와 응답 예제](API_SPEC.md)
 
 ### 4.4 아키텍처 흐름
 
 1. Cloud Scheduler → `/scrapeNotices` 호출
-2. Functions: 각 기관 페이지 크롤링 → 신규 항목 diff 계산 → Firestore 저장 → 신규 발생 시 FCM 발송
-3. 클라이언트(웹/앱): 목록 API 호출 → 무한스크롤 추가 로드
-4. 저장 액션: `/saveNotice` → Firestore Saved 컬렉션 → UI 즉시 반영
+2. 기관별 수집과 저장을 독립적으로 실행한다. 일부 실패는 `failedCorporations`에 표시한다. SH·GH 신규 공고만 알림을 발송한다.
+3. 한 기관 이상 성공하면 Next.js 홈 캐시 갱신을 요청한다. 기관별 API는 최근 수집 시각 기준 최대 10건을 반환한다.
+4. 저장 액션: `/saveNotice` → Firestore `save` 컬렉션 → UI 즉시 반영
 5. 푸시 클릭 → 공고 상세 딥링크 (앱) 또는 웹 상세
 
 ## 5. 일정
@@ -180,7 +180,7 @@
 
 | 범주    | 내용                           | 도구                          |
 | ------- | ------------------------------ | ----------------------------- |
-| 단위    | 크롤러 파서 함수, 저장 로직    | Jest (Functions) TODO         |
+| 단위    | 크롤러 파서 함수, 저장 로직    | Node.js 내장 테스트 러너         |
 | 통합    | API 호출 → Firestore 반영 검증 | Emulator Suite                |
 | E2E(웹) | 공고 조회/저장/필터            | Playwright 혹은 Cypress TODO  |
 | 성능    | 초기 로드/스크롤 시간 계측     | Web Vitals + Custom 로그 TODO |
@@ -190,9 +190,9 @@
 
 | 구분        | 내용                                                                  |
 | ----------- | --------------------------------------------------------------------- |
-| 수집 데이터 | Firebase UID, Google 프로필 최소 정보(이메일)                         |
-| 민감정보    | 없음                                                                  |
+| 수집 데이터 | Firebase UID, 이메일, 저장 이력, FCM 토큰과 기기 정보                         |
+| 관리자 작업 | 전체 발송은 관리자 클레임이 있는 Firebase ID 토큰을 추가 확인                                                                  |
 | 저장 정책   | 사용자 요청 시 계정 삭제 → 저장 공고/토큰 정리 (프로세스 문서화 TODO) |
-| App Check   | 웹/앱 모두 적용 (디버그 토큰 분리)                                    |
+| App Check   | 웹 브라우저는 App Check, 모바일과 Next.js 서버는 API 키 사용                                    |
 
 문의 또는 수정 제안은 PR/Issue로 남겨주세요.

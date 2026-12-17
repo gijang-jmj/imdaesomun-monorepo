@@ -9,21 +9,20 @@
 
 ## 공통 인증 / 보안
 
-두 가지 방식 중 하나를 만족해야 요청이 허용됩니다 (AND 아님 OR 조건):
+[공통 처리 코드](../functions/logic/utils.js)는 메서드를 검사하고 아래 순서로 인증합니다.
 
-1. HTTP Header `x-imdaesomun-api-key: <SERVER_SECRET>` 가 올바른 값일 것
-2. HTTP Header `x-firebase-appcheck: <App Check Token>` 이 유효할 것
+1. 모바일과 Next.js 서버의 `x-imdaesomun-api-key`가 유효하면 통과합니다. 비어 있지 않은 키가 틀리면 App Check 토큰이 있어도 401입니다.
+2. 키가 없으면 브라우저의 `X-Firebase-AppCheck`를 검증합니다. 토큰 누락은 401, 검증 실패는 403입니다.
+3. 전체 푸시 발송은 관리자 ID 토큰도 검증합니다.
 
-인증 헤더가 없거나 API Key가 틀리면 401을 반환합니다. 제공된 App Check 토큰 검증에 실패하면 403을 반환합니다.
-
-권장: 웹은 Firebase App Check 사용. 앱, 서버 사이드 관리 작업(크론, 배치)은 API Key 사용.
+GET 입력은 쿼리로, POST 입력은 JSON으로 받습니다. 저장함을 호출하는 앱은 로그인한 사용자의 Firebase UID를 `userId`로 전달합니다.
 
 ## 공통 헤더
 
 | Header                 | Required     | 설명                                         |
 | ---------------------- | ------------ | -------------------------------------------- |
-| `x-imdaesomun-api-key` | 조건부       | 서버 사이드 호출 시 사용. App Check 를 대체. |
-| `x-firebase-appcheck`  | 조건부       | 클라이언트 호출 시 App Check 토큰.           |
+| `x-imdaesomun-api-key` | 조건부       | 모바일 앱과 Next.js 서버 요청에 사용 |
+| `x-firebase-appcheck`  | 조건부       | 웹 브라우저에서 발급받은 App Check 토큰           |
 | `Content-Type`         | POST 시 권장 | `application/json`                           |
 
 ## 엔드포인트 개요
@@ -35,7 +34,7 @@
 | Notice | GET    | /getGhNotices            | GH 최근 10개                              |
 | Notice | GET    | /getBmcNotices           | BMC 최근 10개                             |
 | Notice | GET    | /getIhNotices            | IH 최근 10개                              |
-| Notice | GET    | /getNoticeById?noticeId= | 공고 상세 (4 컬렉션 통합 조회)            |
+| Notice | GET    | /getNoticeById?noticeId= | ID 접두사로 공고 상세 조회            |
 | Notice | GET    | /getLatestScrapeTs       | 기관별 마지막 성공 스크랩 타임스탬프      |
 | FCM    | POST   | /registerFcmToken        | FCM 토큰 등록/갱신                        |
 | FCM    | POST   | /sendFcmToAll            | 허용된 모든 토큰 대상 FCM 브로드캐스트    |
@@ -61,11 +60,11 @@
 | department  | string    | 담당부서                                       |
 | regDate     | number    | 게시일 (epoch millis)                          |
 | hits        | number    | 조회수                                         |
-| corporation | string    | `sh                                            |
+| corporation | string    | `sh`, `gh`, `bmc`, `ih` |
 | files       | array     | 첨부파일 객체 `{fileName, fileLink[, fileId]}` |
 | contents    | array     | 본문 텍스트 블록 리스트                        |
 | link        | string    | 원문 상세 URL                                  |
-| createdAt   | Timestamp | 저장 시 서버 타임                              |
+| createdAt   | Timestamp | 마지막 수집 시각                              |
 
 ### 로그 (컬렉션: `log`, 문서 id: `sh|gh|bmc|ih`)
 
@@ -81,8 +80,8 @@
 | token (doc id) | string    | FCM 토큰                    | -                    |
 | userId         | string    | null                        | 사용자 식별자 (선택) |
 | device         | string    | null                        | 디바이스 정보 (선택) |
-| allowed        | boolean   | 푸시 허용 여부 (최초 false) | -                    |
-| createdAt      | Timestamp | 최초 등록 시각              | -                    |
+| allowed        | boolean   | 푸시 허용 여부 (기본 false) | -                    |
+| createdAt      | Timestamp | 최근 등록 시각              | -                    |
 
 ### 저장 (컬렉션: `save`, 문서 id = `${userId}_${noticeId}`)
 
@@ -97,7 +96,7 @@
 
 ### 1. POST /scrapeNotices
 
-4개 기관(SH, GH, BMC, IH) 최신 공고를 크롤링하여 Firestore 저장. 신규 항목(기존에 없던 문서)에 한해 SH/GH는 FCM 즉시 발송.(TODO: BMC/IH)
+4개 기관(SH, GH, BMC, IH) 최신 공고를 크롤링하여 Firestore 저장. 신규 항목(기존에 없던 문서)에 한해 SH/GH는 FCM 즉시 발송. 실패한 기관은 신규 건수가 0이며 이전 성공 시각을 유지합니다.
 
 Request Body: (없음)
 
@@ -121,7 +120,7 @@ Response 200 예:
 
 ### 2. GET /getShNotices (동일 패턴: `/getGhNotices`, `/getBmcNotices`, `/getIhNotices`)
 
-최근 10개 공고 반환 (createdAt desc).
+최근 수집 시각 `createdAt` 내림차순으로 최대 10개를 반환합니다. 기관 목록은 페이징을 지원하지 않습니다. 게시일은 `regDate`입니다.
 
 Response 200 예:
 
@@ -146,7 +145,7 @@ Response 200 예:
 
 ### 3. GET /getNoticeById?noticeId=sh287910
 
-4개 컬렉션을 순차 체크하여 첫 매칭 공고 반환.
+ID 접두사로 컬렉션을 결정해 한 건을 조회합니다. 알 수 없는 접두사나 없는 문서는 404입니다.
 
 Response 200 예:
 
@@ -172,7 +171,7 @@ Response 200 예:
 
 ### 4. GET /getLatestScrapeTs
 
-기관별 마지막 성공 스크랩 Firestore 타임스탬프 (없으면 404).
+기록이 없는 기관은 `null`이고 모두 기록이 없으면 404입니다.
 
 Response 200 예:
 
@@ -200,7 +199,7 @@ Request Body:
 }
 ```
 
-`allowed` 가 true인 경우만 즉시 허용. (false / 누락 시 기존 값 유지 또는 최초 false)
+`allowed` 가 true인 경우만 즉시 허용. (false / 누락 시 기존 값 유지 또는 기본 false)
 
 Response 200:
 
@@ -212,7 +211,7 @@ Response 200:
 
 공통 인증에 더해 `Authorization: Bearer <Firebase ID token>`이 필요합니다. 서버는 토큰의 취소 여부와 `admin === true` 클레임을 검증합니다.
 
-허용(`allowed == true`) 모든 토큰 대상 멀티캐스트 배치 전송 (500개 단위). 영구 오류 토큰은 삭제.
+`title`과 `body`는 공백이 아닌 문자열이고 선택 항목 `data`는 문자열 값으로 구성된 객체입니다. 허용(`allowed == true`) 모든 토큰 대상 멀티캐스트 배치 전송 (500개 단위). 영구 오류 토큰은 삭제.
 
 Request Body:
 
@@ -237,7 +236,7 @@ Response 200:
 
 ### 7. POST /getPushAllowed
 
-특정 토큰 푸시 허용 여부 조회.
+미등록 토큰은 `allowed: false`로 응답합니다.
 
 Request Body:
 
@@ -253,7 +252,7 @@ Response:
 
 ### 8. POST /setPushAllowed
 
-허용 여부 갱신 (토큰 문서 없으면 새로 생성 후 allowed 적용).
+`token`과 불리언 `allowed`가 필수입니다. 토큰이 없으면 문서를 생성합니다. 기존 동의 철회는 이 경로로 `false`를 전송합니다.
 
 Request Body:
 
@@ -317,6 +316,10 @@ Response:
 
 사용자가 저장한 공고 목록 + 메타 정보. `corporation` (sh|gh|bmc|ih) 필터 선택. `limit` 최대 50.
 
+- `limit`과 `offset`은 음수가 아닌 정수입니다. 기본값은 각각 10과 0입니다. `limit=0`은 10으로 처리합니다.
+- 저장 시각 내림차순입니다. 원본이 없으면 응답에서 빠지므로 `totalFetched`가 작아도 `hasMore`가 참이면 `nextOffset`으로 계속 조회합니다.
+- `totalCount`와 기관별 건수는 필터와 관계없이 사용자의 전체 저장 문서를 셉니다.
+
 Response 200 예:
 
 ```json
@@ -348,13 +351,13 @@ Response 200 예:
 | 코드 | 의미                              | 발생 상황                                    |
 | ---- | --------------------------------- | -------------------------------------------- |
 | 200  | OK                                | 성공                                         |
-| 400  | Missing parameter                 | 필수 쿼리/바디 누락                          |
+| 400  | Missing parameter                 | 필수 입력 누락 또는 형식 오류                          |
 | 401  | Unauthorized                      | 인증 헤더 누락 또는 잘못된 API Key                     |
 | 403  | Forbidden | App Check 검증 실패 또는 관리자 권한 부족    |
 | 404  | Not Found                         | 자원 없음 (공고 미존재 / 잘못된 메소드 접근) |
 | 500  | Internal Error                    | 서버 내부 오류                               |
 
-메소드 검증 실패 (GET/POST 오용)는 404 반환 패턴을 따릅니다.
+오류 본문은 `{"error":"Missing parameter."}`처럼 메시지를 담습니다. [Functions 진입점](../functions/index.js)에서 메서드를 확인할 수 있습니다.
 
 ## 모범 사용 시나리오
 

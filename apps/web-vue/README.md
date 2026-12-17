@@ -1,17 +1,29 @@
 # 🏠 임대소문 - 임대주택 공고 모아보기 (Legacy)
 
-각 공사에서 제공하는 임대주택 공고 정보를 간편하게 확인하고, 저장 및 알림 기능을 제공하는 **웹 애플리케이션**입니다.
+각 공사에서 제공하는 임대주택 공고 정보를 간편하게 확인하고, 저장 기능을 제공하는 **웹 애플리케이션**입니다.
 
 ## 🚀 프로덕션 URL
 
 **https://imdaesomun.web.app/**
+
+## 로컬 실행
+
+[저장소 루트](../../README.md)에서 의존성을 설치하고 `apps/web-vue/.env.local`에 다음 변수를 설정합니다. 저장소 루트에서 `pnpm dev-vue`으로 개발 서버를 시작하고 `pnpm build-vue`으로 빌드합니다.
+
+- API 주소는 `VITE_API_BASE_URL`에 지정합니다.
+- Firebase 구성에는 `VITE_FIREBASE_` 뒤에 각각 `API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`를 붙인 변수를 사용합니다.
+- App Check에는 `VITE_RECAPTCHA_V3_KEY`를 사용합니다. 개발용 `VITE_FIREBASE_APPCHECK_DEBUG_TOKEN`은 로컬에서만 관리합니다.
+
+[Axios 인터셉터](src/services/axios.ts)는 App Check 토큰을 받아 `X-Firebase-AppCheck`에 넣습니다. `VITE_` 변수에 서버용 API 키를 넣지 마세요.
+
+[Functions의 브라우저 접근 설정](../../documents/API_SPEC.md)은 운영 웹 도메인 두 곳을 허용합니다. 로컬 브라우저에서 직접 호출할 때는 개발용 API의 CORS 설정도 확인하세요.
 
 ## 🔍 주요 기능
 
 - 임대 공고 통합 조회 (SH / GH / IH / BMC)
 - 공고 상세 + 원문 첨부/바로가기
 - Google 인증 로그인 및 공고 저장 / 저장 목록 관리
-- 저장된 공고 필터(기관/조건) + 정렬
+- 저장한 공고의 기관별 필터와 페이지 조회
 
 ## ⏱️ 개발 기간
 

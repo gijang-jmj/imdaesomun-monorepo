@@ -6,12 +6,24 @@ Legacy(Vue 3) 버전을 Next.js(App Router)으로 재구현한 **SSR 웹 애플�
 
 **https://imdaesomun.vercel.app/**
 
+## 로컬 실행
+
+[저장소 루트](../../README.md)에서 의존성을 설치하고 `apps/web-next/.env.local`에 다음 변수를 설정합니다. 저장소 루트에서 `pnpm dev-next`으로 개발 서버를 시작하고 `pnpm build-next`으로 빌드합니다.
+
+- API 주소는 `NEXT_PUBLIC_API_BASE_URL`에 지정합니다.
+- Firebase 구성에는 `NEXT_PUBLIC_FIREBASE_` 뒤에 각각 `API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`를 붙인 변수를 사용합니다.
+- App Check에는 `NEXT_PUBLIC_RECAPTCHA_V3_KEY`를 사용합니다. 개발용 `NEXT_PUBLIC_FIREBASE_APPCHECK_DEBUG_TOKEN`은 로컬에서만 관리합니다.
+
+서버 전용 변수 `X_IMDAESOMUN_API_KEY`도 설정합니다. [서버 fetch](src/api/server/fetch.ts)는 이 키로 Functions를 호출하며 기본 재검증 주기는 1,800초입니다. [홈 캐시 갱신 경로](src/app/api/revalidate/route.ts)도 같은 키를 확인합니다. 브라우저 요청은 [App Check 인터셉터](src/api/client/axios.ts)를 사용합니다.
+
+[Functions의 브라우저 접근 설정](../../documents/API_SPEC.md)은 운영 웹 도메인 두 곳을 허용합니다. 로컬 브라우저에서 직접 호출할 때는 개발용 API의 CORS 설정도 확인하세요.
+
 ## 🔍 주요 기능
 
 - 임대 공고 통합 조회 (SH / GH / IH / BMC)
 - 공고 상세 + 원문 첨부/바로가기
 - Google 인증 로그인 및 공고 저장 / 저장 목록 관리
-- 저장된 공고 필터(기관/조건) + 정렬
+- 저장한 공고의 기관별 필터와 페이지 조회
 
 ## 🔁 Legacy 대비 주요 개선 포인트
 
