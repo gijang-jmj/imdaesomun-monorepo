@@ -19,10 +19,12 @@
 - 서버리스 API(Firebase Functions + Firestore)
 - 주기적 공고 크롤링(Cloud Scheduler)
 
-## 🌐 웹 레퍼지토리
+## 개발 문서
 
-- https://github.com/gijang-jmj/imdaesomun-monorepo/tree/main/apps/web-next - Next
-- https://github.com/gijang-jmj/imdaesomun-monorepo/tree/main/apps/web-vue - Vue
+- [제품 요구사항과 수집 정책](documents/PRD.md)
+- [Functions API 명세와 오류 처리](documents/API_SPEC.md)
+- [Next.js 개발 환경](apps/web-next/README.md) · [Vue 개발 환경](apps/web-vue/README.md)
+- [Flutter 운영 빌드와 모바일 설정](https://github.com/gijang-jmj/imdaesomun/blob/main/README.md)
 
 ## 🔧 기술 스택 요약
 
@@ -32,7 +34,7 @@ Next, Vue 상세 기술 스택 웹 레퍼지토리 `README.md` 참조.
 | ----------------- | ---------------------------------------------------- | ------------------------------------ |
 | Next 웹           | Next.js 15 + React 19                                | App Router / RSC 활용                |
 | Vue 웹            | Vue 3, Vite                                          | Composition API 활용                 |
-| 배포              | Vercel, Firebase Hosting                             | Next.js / Veu 3 배포                 |
+| 배포              | Vercel, Firebase Hosting                             | Next.js / Vue 3 배포                 |
 | 백엔드            | Firebase Functions v2, Firebase Admin SDK(Firestore) | 크롤링 & API / Cloud Scheduler(크론) |
 | 공통 로직         | @imdaesomun/shared                                   | 타입/유틸/API 래퍼                   |
 | 정적 자산         | @imdaesomun/assets                                   | SVG / Lottie / Tailwind              |
@@ -82,32 +84,29 @@ imdaesomun-monorepo
 | @imdaesomun/assets  | SVG/PNG/Lottie/CSS 베이스 스타일      |
 | @imdaesomun/configs | tsconfig / prettier 구성 공유         |
 
-## 📡 API 개요 (Firebase Functions)
-
-- https://github.com/gijang-jmj/imdaesomun-monorepo/blob/main/documents/API_SPEC.md
-
 ## ⚙️ Turborepo 개발 환경
 
 ### 사전 요구사항
 
 - 웹은 루트 `.nvmrc`를 사용하고 Firebase Functions는 Node.js 22를 사용합니다.
-- pnpm
+- 루트 `package.json`의 패키지 관리자는 `pnpm@9.0.0`입니다. 에뮬레이터 실행에는 Firebase CLI와 Java도 필요합니다.
 
 ### 설치
 
 ```bash
-pnpm install
+pnpm install --frozen-lockfile
 ```
 
 ### 개발 서버
 
 ```bash
-# 전체(병렬)
-pnpm dev-all
+# 웹 앱 2개를 병렬로 실행
+pnpm dev-web
 
 # 개별
 pnpm dev-next      # Next.js
 pnpm dev-vue       # Vue
+# Node.js 22로 전환한 뒤 실행
 pnpm dev-functions # Firebase 에뮬레이터
 ```
 
@@ -119,10 +118,6 @@ pnpm build
 pnpm build-next # Next.js
 pnpm build-vue  # Vue
 ```
-
-## 📬 문의
-
-이슈/개선 제안은 PR 또는 Issues로 남겨주세요.
 
 ## Firebase Functions 검증
 
@@ -137,3 +132,16 @@ pnpm --filter functions check:bmc
 ```
 
 마지막 명령은 부산도시공사 임대공고 목록과 공고 800752의 첨부 뷰어를 조회합니다. Firestore 저장과 알림 발송은 수행하지 않습니다. 로컬 Firestore 에뮬레이터가 실행 중이면 `FIRESTORE_EMULATOR_HOST=127.0.0.1:8001 pnpm --filter functions check:firestore`로 임시 데모 프로젝트에서 동시 저장과 푸시 동의를 확인할 수 있습니다.
+
+### 수집 결과 확인
+
+1. [수집 함수](functions/logic/scrape.js)는 기관별로 공고와 성공 시각을 같은 트랜잭션에 기록합니다. HTTP 200이어도 `failedCorporations`가 있으면 일부 기관이 실패한 상태입니다. `GET /getLatestScrapeTs`와 로그의 `Notice collection failed`를 함께 확인하세요.
+2. BMC는 [전용 파서](functions/logic/boards/bmc.js)에서 게시판 `BBS_0000004`의 `dataSid`로 공고를 구분합니다. 예를 들어 공고 800752의 문서 ID는 `bmc800752`입니다. 첨부파일은 변환용 링크를 우선하고 미리보기 정보가 없으면 게시판 다운로드 주소를 확인합니다.
+3. SH·GH의 신규 공고만 수신을 허용한 기기에 발송합니다. `Notice delivery failed`는 발송 단계의 오류입니다. 이미 저장된 공고는 다음 수집에서 신규로 집계되지 않습니다.
+4. 한 기관 이상 성공하면 Functions가 Next.js의 `GET /api/revalidate`를 호출합니다. 캐시 갱신 실패 시 수집 결과는 유지됩니다. Functions의 `IMDAESOMUN_API_KEY`와 Next.js의 서버 변수 `X_IMDAESOMUN_API_KEY`가 일치하는지 확인하고 값을 로그에 남기지 마세요.
+
+운영 `POST /scrapeNotices`는 실제 저장과 알림을 유발합니다. 파서 검증에는 위의 `check:bmc`를 사용하세요.
+
+## 📬 문의
+
+이슈와 개선 제안은 GitHub Issues 또는 PR로 남겨주세요.
