@@ -253,3 +253,66 @@ test('saving and deleting a notice keep the existing composite key and metadata'
   await saved.deleteNoticeLogic(params);
   assert.deepEqual(await saved.getNoticeSavedLogic(params), { saved: false });
 });
+
+test('batch and cleanup errors do not skip later devices or replay pages', async (t) => {
+  const { logger } = require('firebase-functions');
+  t.mock.method(logger, 'error', () => {});
+  t.mock.method(logger, 'warn', () => {});
+  const docs = Array.from({ length: 1001 }, (_, i) =>
+    doc('fcm', String(i), {})
+  );
+  const query = (start) => ({
+    where() {
+      return this;
+    },
+    orderBy() {
+      return this;
+    },
+    select() {
+      return this;
+    },
+    limit() {
+      return this;
+    },
+    get: async () => ({ docs: docs.slice(start, start + 500) }),
+    startAfter: (id) => query(Number(id) + 1),
+  });
+  db = {
+    collection: () => query(0),
+    batch: () => ({
+      delete: () => {},
+      commit: async () => {
+        throw new Error('cleanup');
+      },
+    }),
+  };
+  const starts = [];
+  sendEachForMulticast = async ({ tokens }) => {
+    starts.push(tokens[0]);
+    if (tokens[0] === '0') throw new Error('transport');
+    const responses = tokens.map((token) =>
+      token === '500'
+        ? {
+            success: false,
+            error: { code: 'messaging/invalid-registration-token' },
+          }
+        : { success: true }
+    );
+    return {
+      responses,
+      successCount: responses.filter((x) => x.success).length,
+    };
+  };
+  const result = await fcm.sendFcmToAllLogic({ title: 'title', body: 'body' });
+  assert.deepEqual(starts, ['0', '500', '1000']);
+  assert.equal(result.successCount, 500);
+  assert.equal(result.failureCount, 501);
+  assert.equal(result.deletedTokens, 0);
+  sendEachForMulticast = async () => {
+    throw new Error('offline');
+  };
+  await assert.rejects(
+    fcm.sendFcmToAllLogic({ title: 'title', body: 'body' }),
+    /offline/
+  );
+});
