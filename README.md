@@ -137,10 +137,21 @@ pnpm --filter functions check:bmc
 
 1. [수집 함수](functions/logic/scrape.js)는 기관별로 공고와 성공 시각을 같은 트랜잭션에 기록합니다. HTTP 200이어도 `failedCorporations`가 있으면 일부 기관이 실패한 상태입니다. `GET /getLatestScrapeTs`와 로그의 `Notice collection failed`를 함께 확인하세요.
 2. BMC는 [전용 파서](functions/logic/boards/bmc.js)에서 게시판 `BBS_0000004`의 `dataSid`로 공고를 구분합니다. 예를 들어 공고 800752의 문서 ID는 `bmc800752`입니다. 첨부파일은 변환용 링크를 우선하고 미리보기 정보가 없으면 게시판 다운로드 주소를 확인합니다.
-3. SH·GH의 신규 공고만 수신을 허용한 기기에 발송합니다. `Notice delivery failed`는 발송 단계의 오류입니다. 이미 저장된 공고는 다음 수집에서 신규로 집계되지 않습니다.
+3. SH·GH·IH·BMC 신규 공고를 수신에 동의한 기기에 발송합니다. IH·BMC는 2026-12-19 게시분부터 알립니다. 이전 공고는 저장하고 `Historical notice skipped`를 기록합니다.
 4. 한 기관 이상 성공하면 Functions가 Next.js의 `GET /api/revalidate`를 호출합니다. 캐시 갱신 실패 시 수집 결과는 유지됩니다. Functions의 `IMDAESOMUN_API_KEY`와 Next.js의 서버 변수 `X_IMDAESOMUN_API_KEY`가 일치하는지 확인하고 값을 로그에 남기지 마세요.
 
 운영 `POST /scrapeNotices`는 실제 저장과 알림을 유발합니다. 파서 검증에는 위의 `check:bmc`를 사용하세요.
+
+### IH 자동 수집 일시 중지
+
+클라우드에서 IH 목록 서버에 연결할 수 없어 `scrapeNotices`는 SH·GH·BMC만 수집합니다. 기존 IH 공고와 마지막 성공 시각은 유지합니다. 로컬 수집은 가능합니다. 클라우드에서 IH 목록과 상세 접근을 확인한 뒤 [호출부](functions/index.js)의 `skipIh: true`를 제거하고 관련 테스트를 갱신한 후 수집 함수를 재배포합니다.
+
+### 공고가 보이는데 알림이 오지 않을 때
+
+- [발송 조건](functions/logic/scrape.js)과 공고 ID를 확인합니다. 이미 저장된 문서는 재수집해도 알림을 다시 보내지 않습니다. `new*Notices`는 새로 저장한 공고 수입니다.
+- `Notice delivery summary`에서 공고별 FCM 성공·실패 건수와 삭제한 토큰 수를 확인합니다. FCM 성공은 기기에서의 표시를 보장하지 않습니다. `Notice delivery failed`는 공고 발송 중 예외가 발생했음을 뜻합니다.
+- [FCM 처리](functions/logic/fcm.js)는 수신 동의 토큰을 500개씩 읽습니다. `FCM batch failed`와 `FCM token cleanup failed`가 발생해도 다음 묶음은 계속 처리합니다. 발송 여부가 불확실한 묶음은 중복 방지를 위해 자동 재전송하지 않습니다.
+- IH 수집 오류는 `Notice collection failed`에서 목록(`list`)과 상세(`detail`) 요청을 구분합니다. IH의 연결 초기화와 시간 초과는 요청별로 한 번 더 시도하며 전체 수집 시간 제한을 적용합니다.
 
 ## 📬 문의
 

@@ -1,3 +1,4 @@
+const { logger } = require('firebase-functions');
 const {
   getFirestore,
   FieldValue,
@@ -56,16 +57,32 @@ async function sendFcmToAllLogic({ title, body, data }) {
   };
 
   // Page by document ID so cleanup cannot shift the next page's offset.
+  let batchError;
   let query = recipients;
-  while (true) {
+  while (query) {
     const { docs } = await query.get();
     if (!docs.length) break;
 
-    const response = await messaging.sendEachForMulticast({
-      tokens: docs.map((doc) => doc.id),
-      notification: { title, body },
-      data,
-    });
+    // An ambiguous batch failure must not cause a replay of earlier pages.
+    const page =
+      docs.length === batchSize ? recipients.startAfter(docs.at(-1).id) : null;
+    let response;
+    try {
+      response = await messaging.sendEachForMulticast({
+        tokens: docs.map((doc) => doc.id),
+        notification: { title, body },
+        data,
+      });
+    } catch (error) {
+      batchError = error;
+      logger.error('FCM batch failed', {
+        code: error.code,
+        count: docs.length,
+      });
+      result.failureCount += docs.length;
+      query = page;
+      continue;
+    }
     result.successCount += response.successCount;
     result.failureCount += docs.length - response.successCount;
 
@@ -76,12 +93,19 @@ async function sendFcmToAllLogic({ title, body, data }) {
     if (expired.length) {
       const batch = db.batch();
       expired.forEach((doc) => batch.delete(doc.ref));
-      await batch.commit();
-      result.deletedTokens += expired.length;
+      try {
+        await batch.commit();
+        result.deletedTokens += expired.length;
+      } catch (error) {
+        logger.warn('FCM token cleanup failed', {
+          code: error.code,
+          count: expired.length,
+        });
+      }
     }
-    if (docs.length < batchSize) break;
-    query = recipients.startAfter(docs[docs.length - 1].id);
+    query = page;
   }
+  if (batchError && !result.successCount) throw batchError;
   return result;
 }
 

@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { initializeApp, deleteApp } = require('firebase-admin/app');
 const { getFirestore } = require('firebase-admin/firestore');
-const { savePage } = require('../logic/scrape');
+const { savePage, scrapeAll } = require('../logic/scrape');
 const {
   getBmcNoticesLogic,
   getLatestScrapeTsLogic,
@@ -49,6 +49,25 @@ async function check() {
     assert.equal((await fcm.getPushAllowedLogic(token)).allowed, false);
     await fcm.setPushAllowedLogic({ token, allowed: true });
     assert.equal((await fcm.getPushAllowedLogic(token)).allowed, true);
+    // Real transactions with simulated delivery. Never contact FCM here.
+    const sent = [];
+    const run = () =>
+      scrapeAll({
+        read: async (name) => [
+          {
+            id: name + '42',
+            title: 'example',
+            regDate: Date.UTC(2026, 11, 19),
+          },
+        ],
+        notify: async ({ data }) => {
+          sent.push(data.noticeId);
+          return { successCount: 1, failureCount: 0, deletedTokens: 0 };
+        },
+      });
+    await Promise.all([run(), run()]);
+    await run();
+    assert.deepEqual(sent.sort(), ['bmc42', 'gh42', 'ih42', 'sh42']);
     await db.terminate();
     console.log(
       'Firestore emulator: repeated and concurrent scrapes, saved notices and push consent OK'

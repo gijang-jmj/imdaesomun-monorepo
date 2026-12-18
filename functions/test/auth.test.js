@@ -112,6 +112,10 @@ test('refresh Next after completed collection only', async () => {
     200
   );
   assert.deepEqual(calls.splice(0), ['scrapeAll', 'revalidateHomePage']);
+  assert.deepEqual(
+    require('../logic/scrape').scrapeAll.mock.calls.at(-1).arguments,
+    [{ skipIh: true }]
+  );
 });
 
 test('invalid document paths and pagination never reach storage', async () => {
