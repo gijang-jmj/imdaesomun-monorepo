@@ -29,7 +29,7 @@ GET 입력은 쿼리로, POST 입력은 JSON으로 받습니다. 저장함을 �
 
 | 분류   | 메소드 | 경로                     | 요약                                      |
 | ------ | ------ | ------------------------ | ----------------------------------------- |
-| Scrape | POST   | /scrapeNotices           | 4개 기관 최신 공고 크롤링 + 신규 FCM 발송 |
+| Scrape | POST   | /scrapeNotices           | SH·GH·BMC 수집 및 신규 알림 (IH 임시 제외) |
 | Notice | GET    | /getShNotices            | SH 최근 10개                              |
 | Notice | GET    | /getGhNotices            | GH 최근 10개                              |
 | Notice | GET    | /getBmcNotices           | BMC 최근 10개                             |
@@ -96,7 +96,9 @@ GET 입력은 쿼리로, POST 입력은 JSON으로 받습니다. 저장함을 �
 
 ### 1. POST /scrapeNotices
 
-4개 기관(SH, GH, BMC, IH) 최신 공고를 크롤링하여 Firestore 저장. 네 기관 모두 처음 저장한 문서에 한해 수신 동의 기기로 FCM을 보냅니다. IH·BMC는 게시일이 2026-12-19 이상인 공고만 알립니다. 이전 공고도 신규 저장 건수에는 포함합니다. 알림 제목에는 기관명, 본문에는 공고 제목, `data.noticeId`에는 공고 ID를 넣습니다. 실패한 기관은 신규 건수가 0이며 이전 성공 시각을 유지합니다.
+현재 자동·수동 `POST /scrapeNotices` 호출은 SH·GH·BMC만 처리합니다. IH는 `skippedCorporations: ["ih"]`, `newIhNotices: 0`으로 표시하며 실패 목록에는 포함하지 않습니다. 기존 IH 데이터와 성공 시각은 바뀌지 않습니다. 실행 대상 세 기관이 모두 실패하면 500을 반환합니다.
+
+네 기관 모두 처음 저장한 문서에 한해 수신 동의 기기로 FCM을 보냅니다. IH·BMC는 게시일이 2026-12-19 이상인 공고만 알립니다. 이전 공고도 신규 저장 건수에는 포함합니다. 알림 제목에는 기관명, 본문에는 공고 제목, `data.noticeId`에는 공고 ID를 넣습니다. 실패한 기관은 신규 건수가 0이며 이전 성공 시각을 유지합니다.
 
 Request Body: (없음)
 
@@ -108,7 +110,8 @@ Response 200 예:
   "newShNotices": 1,
   "newGhNotices": 0,
   "newBmcNotices": 2,
-  "newIhNotices": 0
+  "newIhNotices": 0,
+  "skippedCorporations": ["ih"]
 }
 ```
 

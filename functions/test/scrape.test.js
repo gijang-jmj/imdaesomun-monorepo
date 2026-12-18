@@ -157,3 +157,42 @@ test('IH retries transient page errors once without retrying permanent failures'
     assert.equal(tries, count);
   }
 });
+
+test('scheduled collection skips IH before fetching and keeps the other alerts', async () => {
+  const fetched = [],
+    saved = [],
+    sent = [];
+  const result = await scrapeAll({
+    skipIh: true,
+    read: async (name) => {
+      fetched.push(name);
+      return read(name);
+    },
+    save: async (name, rows) => {
+      saved.push(name);
+      return rows;
+    },
+    notify: async ({ data }) => {
+      sent.push(data.noticeId);
+      return counts;
+    },
+  });
+  assert.deepEqual(fetched, ['sh', 'gh', 'bmc']);
+  assert.deepEqual(saved, fetched);
+  assert.deepEqual(sent, ['sh1', 'gh1', 'bmc1']);
+  assert.equal(result.newIhNotices, 0);
+  assert.deepEqual(result.skippedCorporations, ['ih']);
+  assert.equal(result.failedCorporations, undefined);
+});
+
+test('skipped IH cannot hide total failure of scheduled sources', async () => {
+  await assert.rejects(
+    scrapeAll({
+      skipIh: true,
+      read: async () => {
+        throw new Error('offline');
+      },
+    }),
+    /All sources failed/
+  );
+});

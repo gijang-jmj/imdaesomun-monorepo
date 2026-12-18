@@ -142,6 +142,10 @@ pnpm --filter functions check:bmc
 
 운영 `POST /scrapeNotices`는 실제 저장과 알림을 유발합니다. 파서 검증에는 위의 `check:bmc`를 사용하세요.
 
+### IH 자동 수집 일시 중지
+
+클라우드에서 IH 목록 서버에 연결할 수 없어 `scrapeNotices`는 SH·GH·BMC만 수집합니다. 기존 IH 공고와 마지막 성공 시각은 유지합니다. 로컬 수집은 가능합니다. 클라우드에서 IH 목록과 상세 접근을 확인한 뒤 [호출부](functions/index.js)의 `skipIh: true`를 제거하고 관련 테스트를 갱신한 후 수집 함수를 재배포합니다.
+
 ### 공고가 보이는데 알림이 오지 않을 때
 
 - [발송 조건](functions/logic/scrape.js)과 공고 ID를 확인합니다. 이미 저장된 문서는 재수집해도 알림을 다시 보내지 않습니다. `new*Notices`는 새로 저장한 공고 수입니다.

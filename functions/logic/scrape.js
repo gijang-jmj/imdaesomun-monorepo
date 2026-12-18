@@ -56,11 +56,12 @@ async function savePage(name, notices, db = getFirestore()) {
 }
 
 async function scrapeAll({
+  skipIh = false,
   read = collect,
   save = savePage,
   notify = sendFcmToAllLogic,
 } = {}) {
-  const names = Object.keys(feeds);
+  const names = Object.keys(feeds).filter((name) => !skipIh || name !== 'ih');
   const results = await Promise.allSettled(
     names.map(async (name) => {
       const notices = await read(name, feeds[name].board);
@@ -68,6 +69,10 @@ async function scrapeAll({
     })
   );
   const summary = { message: 'Notices scraped and saved successfully.' };
+  if (skipIh) {
+    summary.newIhNotices = 0;
+    summary.skippedCorporations = ['ih'];
+  }
   const failed = [];
   for (const [i, result] of results.entries()) {
     const name = names[i];

@@ -17,7 +17,8 @@ exports.scrapeNotices = endpoint(
   'POST',
   'Failed to scrape notices.',
   async () => {
-    const result = await scrapeAll();
+    // Cloud Run cannot connect to IH. Keep local IH collection available.
+    const result = await scrapeAll({ skipIh: true });
     await revalidateHomePage();
     return result;
   },
